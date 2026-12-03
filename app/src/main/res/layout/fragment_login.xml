@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="28dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="20dp"
+        android:text="TODO LIST"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textSize="28sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="76dp"
+        android:layout_height="76dp"
+        android:layout_marginBottom="28dp"
+        android:background="@color/boton_arena"
+        android:gravity="center"
+        android:text="✓"
+        android:textColor="@color/texto_cafe"
+        android:textSize="40sp" />
+
+    <EditText
+        android:id="@+id/etCorreoLogin"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginBottom="16dp"
+        android:backgroundTint="@color/linea_borde"
+        android:hint="Correo electrónico"
+        android:inputType="textEmailAddress"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textColorHint="?android:attr/textColorSecondary" />
+
+    <EditText
+        android:id="@+id/etContrasenaLogin"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginBottom="24dp"
+        android:backgroundTint="@color/linea_borde"
+        android:hint="Contraseña"
+        android:inputType="textPassword"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textColorHint="?android:attr/textColorSecondary" />
+
+    <Button
+        android:id="@+id/btnIniciarSesion"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="@drawable/bg_boton_arena"
+        android:backgroundTint="@null"
+        android:text="Iniciar sesión"
+        android:textAllCaps="false"
+        android:textColor="@color/texto_cafe" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:layout_marginBottom="10dp"
+        android:text="¿No tienes una cuenta?"
+        android:textColor="?android:attr/textColorSecondary" />
+
+    <Button
+        android:id="@+id/btnIrARegistro"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="@drawable/bg_boton_arena"
+        android:backgroundTint="@null"
+        android:text="Registrarse"
+        android:textAllCaps="false"
+        android:textColor="@color/texto_cafe" />
+</LinearLayout>

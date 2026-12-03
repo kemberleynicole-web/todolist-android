@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Base.Theme.ToDoList" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:colorBackground">@color/bg_claro</item>
+        <item name="colorSurface">@color/tarjeta_claro</item>
+        <item name="colorPrimary">@color/boton_eliminar</item>
+        <item name="colorOnPrimary">@color/tarjeta_claro</item>
+        <item name="colorSecondary">@color/boton_arena</item>
+        <item name="colorOnSecondary">@color/texto_cafe</item>
+        <item name="android:textColorPrimary">@color/texto_cafe</item>
+        <item name="android:textColorSecondary">@color/texto_suave</item>
+        <item name="android:statusBarColor">@color/bg_claro</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.ToDoList" parent="Base.Theme.ToDoList" />
+</resources>

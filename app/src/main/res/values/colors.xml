@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema Claro -->
+    <color name="bg_claro">#F3ECE0</color>
+    <color name="tarjeta_claro">#FAF5EC</color>
+    <color name="boton_arena">#D5C6B4</color>
+    <color name="boton_eliminar">#613E29</color>
+    <color name="texto_cafe">#4B2E1E</color>
+    <color name="texto_suave">#6E4E3B</color>
+    <color name="linea_borde">#C8B8A4</color>
+
+    <!-- Tema Oscuro -->
+    <color name="bg_oscuro">#17110D</color>
+    <color name="tarjeta_oscuro">#251B14</color>
+    <color name="boton_oscuro">#5C3B26</color>
+    <color name="texto_oscuro">#F3ECE0</color>
+    <color name="texto_oscuro_suave">#C9B7A5</color>
+    <color name="borde_oscuro">#463428</color>
+</resources>
