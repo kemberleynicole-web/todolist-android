@@ -1,0 +1,10 @@
+# Estilos, textos y documentacion - Yoseline 
+ 
+## 1. Coherencia visual y estilo 
+- Revision de etiquetas, titulos y coherencia de mensajes mostrados al usuario. 
+ 
+## 2. Arquitectura general 
+- Resumen de capas de la app: vistas, repositorio, Room, preferencias y Retrofit. 
+ 
+## 3. Guia rapida de uso 
+- Pasos basicos para crear tareas, consultar las de Hoy y revisar cambios. 
