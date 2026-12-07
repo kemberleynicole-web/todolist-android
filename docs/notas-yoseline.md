@@ -2,3 +2,6 @@
  
 ## 1. Coherencia visual y estilo 
 - Revision de etiquetas, titulos y coherencia de mensajes mostrados al usuario. 
+ 
+## 2. Arquitectura general 
+- Resumen de capas de la app: vistas, repositorio, Room, preferencias y Retrofit. 
