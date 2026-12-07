@@ -12,3 +12,7 @@ Aplicacion movil de gestion de tareas desarrollada en Kotlin para Android, con p
 - Perla Lechuga 
 - Brizeida Perez 
 - Yoseline Macias 
+ 
+## Ejecucion del proyecto 
+1. Abrir el proyecto en Android Studio. 
+2. Sincronizar dependencias de Gradle y ejecutar en emulador o dispositivo Android. 
