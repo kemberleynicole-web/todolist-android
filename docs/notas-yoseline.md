@@ -5,3 +5,6 @@
  
 ## 2. Arquitectura general 
 - Resumen de capas de la app: vistas, repositorio, Room, preferencias y Retrofit. 
+ 
+## 3. Guia rapida de uso 
+- Pasos basicos para crear tareas, consultar las de Hoy y revisar cambios. 
