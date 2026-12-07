@@ -5,3 +5,6 @@
  
 ## 2. Validaciones y datos 
 - Verificacion de campos obligatorios, fechas y consistencia de identificadores. 
+ 
+## 3. Respaldo y conexion 
+- Revision de comportamiento cuando no hay red y respaldo local en Room y preferencias. 
