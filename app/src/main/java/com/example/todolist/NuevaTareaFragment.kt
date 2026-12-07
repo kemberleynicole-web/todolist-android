@@ -22,6 +22,9 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        val appContext = requireContext().applicationContext
+        val repository = TareaRepository(appContext)
+
         val btnRegresar = view.findViewById<TextView>(R.id.btnRegresarNuevaTarea)
         val tvEncabezado = view.findViewById<TextView>(R.id.tvTituloPantallaNuevaTarea)
         val etTitulo = view.findViewById<EditText>(R.id.etTituloTarea)
@@ -31,7 +34,7 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
         val spEstado = view.findViewById<Spinner>(R.id.spEstadoNuevaTarea)
         val btnGuardar = view.findViewById<Button>(R.id.btnGuardarTarea)
 
-        val categorias = AppStorage.obtenerCategorias(requireContext())
+        val categorias = AppStorage.obtenerCategorias(appContext)
         val estados = listOf("Pendiente", "En progreso", "Completada")
 
         spCategoria.adapter = ArrayAdapter(
@@ -45,7 +48,6 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
             estados
         )
 
-        val repository = TareaRepository(requireContext())
         val tareaEditId = arguments?.getString("tarea_id")
         var tareaExistente: TareaModel? = null
 
@@ -96,22 +98,22 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
 
             val categoria = spCategoria.selectedItem?.toString() ?: categorias.firstOrNull().orEmpty()
             val estado = spEstado.selectedItem?.toString() ?: estados.first()
-            val sesionPrefs = requireContext().getSharedPreferences("sesion", Context.MODE_PRIVATE)
+            val sesionPrefs = appContext.getSharedPreferences("sesion", Context.MODE_PRIVATE)
             val correoActual = sesionPrefs.getString("usuario_correo", "admin@gmail.com") ?: "admin@gmail.com"
             val hoyTexto = LocalDate.now().toString()
 
-            val tareaBase = tareaExistente
-            val tareaAGuardar = if (tareaBase != null) {
-                tareaBase.apply {
-                    this.titulo = titulo
-                    this.descripcion = descripcion
-                    this.prioridad = prioridad
-                    this.categoria = categoria
-                    this.estado = estado
-                }
+            val esEdicion = tareaExistente != null
+            val tareaAGuardar = if (tareaExistente != null) {
+                tareaExistente!!.copy(
+                    titulo = titulo,
+                    descripcion = descripcion,
+                    prioridad = prioridad,
+                    categoria = categoria,
+                    estado = estado
+                )
             } else {
                 val nuevoId = UUID.randomUUID().toString()
-                val fechasPrefs = requireContext().getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+                val fechasPrefs = appContext.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
                 fechasPrefs.edit().putString(nuevoId, hoyTexto).apply()
 
                 TareaModel(
@@ -127,11 +129,22 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
             }
 
             viewLifecycleOwner.lifecycleScope.launch {
-                val ok = repository.guardarOActualizar(tareaAGuardar, esEdicion = tareaBase != null)
+                val ok = repository.guardarOActualizar(
+                    tarea = tareaAGuardar,
+                    esEdicion = esEdicion,
+                    bloquearDuplicados = !esEdicion
+                )
                 if (!isAdded) return@launch
 
+                val avisoDuplicado = repository.obtenerYLimpiarAvisoDuplicado()
+
+                if (!ok && !avisoDuplicado.isNullOrBlank()) {
+                    Toast.makeText(requireContext(), avisoDuplicado, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
                 val mensaje = when {
-                    ok && tareaBase != null -> "Tarea actualizada correctamente"
+                    ok && esEdicion -> "Tarea actualizada correctamente"
                     ok -> "Tarea guardada correctamente"
                     else -> "Guardada localmente (revisa conexión/servidor en Logcat)"
                 }

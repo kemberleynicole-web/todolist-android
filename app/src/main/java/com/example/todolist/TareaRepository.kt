@@ -2,12 +2,15 @@ package com.example.todolist
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 class TareaRepository(private val context: Context) {
 
     private val tag = "TODOLIST_API"
-    private val tareaDao = AppDatabase.getInstance(context).tareaDao()
+    private val appContext = context.applicationContext
+    private val tareaDao = AppDatabase.getInstance(appContext).tareaDao()
 
     private fun normalizarTexto(texto: String): String {
         return texto.trim().lowercase().replace(Regex("\\s+"), " ")
@@ -51,7 +54,7 @@ class TareaRepository(private val context: Context) {
         }
 
         if (duplicadosDetectados > 0) {
-            context.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
+            appContext.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
                 .edit()
                 .putInt("ultimo_duplicados_omitidos", duplicadosDetectados)
                 .putString(
@@ -65,7 +68,7 @@ class TareaRepository(private val context: Context) {
     }
 
     fun obtenerYLimpiarAvisoDuplicado(): String? {
-        val prefs = context.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
+        val prefs = appContext.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
         val aviso = prefs.getString("ultimo_aviso_duplicado", null)
         if (!aviso.isNullOrBlank()) {
             prefs.edit()
@@ -79,7 +82,7 @@ class TareaRepository(private val context: Context) {
     private suspend fun migrarDesdeAppStorageSiHaceFalta() {
         val tareasEnRoom = tareaDao.obtenerTodas()
         if (tareasEnRoom.isEmpty()) {
-            val tareasEnPrefs = AppStorage.obtenerTareas(context)
+            val tareasEnPrefs = AppStorage.obtenerTareas(appContext)
             if (tareasEnPrefs.isNotEmpty()) {
                 val (limpias, _) = filtrarDuplicados(tareasEnPrefs)
                 tareaDao.insertarTodas(limpias.map { it.toEntity() })
@@ -87,9 +90,9 @@ class TareaRepository(private val context: Context) {
         }
     }
 
-    suspend fun obtenerLocales(): MutableList<TareaModel> {
+    suspend fun obtenerLocales(): MutableList<TareaModel> = withContext(Dispatchers.IO) {
         migrarDesdeAppStorageSiHaceFalta()
-        return tareaDao.obtenerTodas().map { it.toModel() }.toMutableList()
+        tareaDao.obtenerTodas().map { it.toModel() }.toMutableList()
     }
 
     private suspend fun sincronizarRoomYPrefsConLista(tareas: List<TareaModel>) {
@@ -98,19 +101,19 @@ class TareaRepository(private val context: Context) {
         if (tareasUnicas.isNotEmpty()) {
             tareaDao.insertarTodas(tareasUnicas.map { it.toEntity() })
         }
-        AppStorage.guardarTareas(context, tareasUnicas)
+        AppStorage.guardarTareas(appContext, tareasUnicas)
     }
 
     private suspend fun guardarEnRoomYPrefs(tarea: TareaModel) {
         tareaDao.insertar(tarea.toEntity())
         val actuales = tareaDao.obtenerTodas().map { it.toModel() }
         val (unicas, _) = filtrarDuplicados(actuales)
-        AppStorage.guardarTareas(context, unicas)
+        AppStorage.guardarTareas(appContext, unicas)
     }
 
     private fun transferirFechaSiCambioId(idAnterior: String, idNuevo: String) {
         if (idAnterior == idNuevo) return
-        val fechasPrefs = context.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+        val fechasPrefs = appContext.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
         val fecha = fechasPrefs.getString(idAnterior, null)
         if (!fecha.isNullOrBlank()) {
             fechasPrefs.edit()
@@ -121,7 +124,7 @@ class TareaRepository(private val context: Context) {
     }
 
     private suspend fun resolverUserId(correoPropietario: String, forzarRefresco: Boolean = false): String? {
-        val sesionPrefs = context.getSharedPreferences("sesion", Context.MODE_PRIVATE)
+        val sesionPrefs = appContext.getSharedPreferences("sesion", Context.MODE_PRIVATE)
         if (!forzarRefresco) {
             val idGuardado = sesionPrefs.getString("usuario_id", null)
             if (!idGuardado.isNullOrBlank()) {
@@ -153,17 +156,17 @@ class TareaRepository(private val context: Context) {
         }
     }
 
-    suspend fun obtenerRemotas(): List<TareaModel> {
-        return try {
+    suspend fun obtenerRemotas(): List<TareaModel> = withContext(Dispatchers.IO) {
+        try {
             val resp = RetrofitClient.api.obtenerTareas()
             Log.d(tag, "GET /tasks -> code=${resp.code()}, success=${resp.isSuccessful}")
             if (!resp.isSuccessful) {
                 Log.e(tag, "GET /tasks errorBody=${resp.errorBody()?.string()}")
-                return emptyList()
+                return@withContext emptyList()
             }
 
             val localesPrevias = obtenerLocales()
-            val sesionPrefs = context.getSharedPreferences("sesion", Context.MODE_PRIVATE)
+            val sesionPrefs = appContext.getSharedPreferences("sesion", Context.MODE_PRIVATE)
             val correoSesion = sesionPrefs.getString("usuario_correo", "admin@gmail.com") ?: "admin@gmail.com"
 
             val remotas = resp.body().orEmpty().map { dto ->
@@ -207,24 +210,24 @@ class TareaRepository(private val context: Context) {
         tarea: TareaModel,
         esEdicion: Boolean,
         bloquearDuplicados: Boolean = false
-    ): Boolean {
+    ): Boolean = withContext(Dispatchers.IO) {
         migrarDesdeAppStorageSiHaceFalta()
 
         if (bloquearDuplicados && !esEdicion) {
             val existentes = obtenerLocales()
             if (esTareaDuplicada(tarea, existentes, ignorarMismoId = false)) {
                 Log.w(tag, "Intento de crear tarea duplicada bloqueado: '${tarea.titulo}'")
-                context.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
+                appContext.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
                     .edit()
                     .putString("ultimo_aviso_duplicado", "Ya existe una tarea duplicada con ese título y descripción")
                     .apply()
-                return false
+                return@withContext false
             }
         }
 
         guardarEnRoomYPrefs(tarea)
 
-        return try {
+        try {
             val esCompletada = tarea.estado.equals("Completada", ignoreCase = true) ||
                     tarea.estado.equals("Completa", ignoreCase = true)
 
@@ -239,7 +242,7 @@ class TareaRepository(private val context: Context) {
                 Log.d(tag, "Respuesta servidor -> code=${resp.code()}, success=${resp.isSuccessful}")
                 if (!resp.isSuccessful) {
                     Log.e(tag, "ErrorBody servidor: ${resp.errorBody()?.string()}")
-                    return false
+                    return@withContext false
                 }
 
                 val tareaActualizada = resp.body()?.let { dto ->
@@ -257,7 +260,7 @@ class TareaRepository(private val context: Context) {
                 var userIdValido = resolverUserId(tarea.propietarioCorreo, forzarRefresco = false)
                 if (userIdValido.isNullOrBlank()) {
                     Log.e(tag, "No se encontró un userId válido en el servidor para ${tarea.propietarioCorreo}")
-                    return false
+                    return@withContext false
                 }
 
                 var dtoPost = TareaDto(
@@ -285,7 +288,7 @@ class TareaRepository(private val context: Context) {
 
                 if (!resp.isSuccessful) {
                     Log.e(tag, "ErrorBody servidor: $errorBody")
-                    return false
+                    return@withContext false
                 }
 
                 val idServidor = resp.body()?.id?.takeIf { it.isNotBlank() } ?: tarea.id
@@ -303,20 +306,20 @@ class TareaRepository(private val context: Context) {
         }
     }
 
-    suspend fun eliminar(tareaId: String): Boolean {
+    suspend fun eliminar(tareaId: String): Boolean = withContext(Dispatchers.IO) {
         migrarDesdeAppStorageSiHaceFalta()
 
         tareaDao.eliminarPorId(tareaId)
-        AppStorage.guardarTareas(context, tareaDao.obtenerTodas().map { it.toModel() })
-        context.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+        AppStorage.guardarTareas(appContext, tareaDao.obtenerTodas().map { it.toModel() })
+        appContext.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
             .edit().remove(tareaId).apply()
 
-        return try {
+        try {
             val resp = RetrofitClient.api.eliminarTarea(tareaId)
             Log.d(tag, "DELETE /tasks/$tareaId -> code=${resp.code()}, success=${resp.isSuccessful}")
             if (!resp.isSuccessful) {
                 Log.e(tag, "ErrorBody DELETE: ${resp.errorBody()?.string()}")
-                return false
+                return@withContext false
             }
             true
         } catch (e: Exception) {

@@ -36,6 +36,9 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        val appContext = requireContext().applicationContext
+        val repository = TareaRepository(appContext)
+
         val btnMenu = view.findViewById<ImageButton>(R.id.btnMenuMisTareas)
         val btnConfig = view.findViewById<ImageButton>(R.id.btnConfigMisTareas)
         val chipGroup = view.findViewById<ChipGroup>(R.id.chipGroupFiltros)
@@ -47,7 +50,7 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
         val tvSinTareas = view.findViewById<TextView>(R.id.tvSinTareas)
         val fabNuevaTarea = view.findViewById<FloatingActionButton>(R.id.fabNuevaTarea)
 
-        val sesionPrefs = requireContext().getSharedPreferences("sesion", Context.MODE_PRIVATE)
+        val sesionPrefs = appContext.getSharedPreferences("sesion", Context.MODE_PRIVATE)
         val rol = sesionPrefs.getString("usuario_rol", "Usuario") ?: "Usuario"
         val correoActual = sesionPrefs.getString("usuario_correo", "") ?: ""
 
@@ -81,7 +84,7 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
         )
 
         val categoriasDisponibles = mutableListOf("Todas las categorías").apply {
-            addAll(AppStorage.obtenerCategorias(requireContext()))
+            addAll(AppStorage.obtenerCategorias(appContext))
         }
         spCategoria.adapter = ArrayAdapter(
             requireContext(),
@@ -99,14 +102,30 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
             val checkedId = checkedIds.firstOrNull()
             val chip = checkedId?.let { group.findViewById<Chip>(it) }
             filtroChip = chip?.text?.toString() ?: "Todas"
-            renderizarTareas(contenedorLista, tvSinTareas, spOrden.selectedItem?.toString() ?: "Nombre", rol, correoActual)
+            renderizarTareas(
+                contenedorLista,
+                tvSinTareas,
+                spOrden.selectedItem?.toString() ?: "Nombre",
+                rol,
+                correoActual,
+                repository,
+                appContext
+            )
         }
 
         etBuscar.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 filtroBusqueda = s?.toString()?.trim()?.lowercase().orEmpty()
-                renderizarTareas(contenedorLista, tvSinTareas, spOrden.selectedItem?.toString() ?: "Nombre", rol, correoActual)
+                renderizarTareas(
+                    contenedorLista,
+                    tvSinTareas,
+                    spOrden.selectedItem?.toString() ?: "Nombre",
+                    rol,
+                    correoActual,
+                    repository,
+                    appContext
+                )
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
@@ -115,7 +134,15 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
                 filtroCategoria = spCategoria.selectedItem?.toString() ?: "Todas las categorías"
                 filtroPrioridad = spPrioridad.selectedItem?.toString() ?: "Todas las prioridades"
-                renderizarTareas(contenedorLista, tvSinTareas, spOrden.selectedItem?.toString() ?: "Nombre", rol, correoActual)
+                renderizarTareas(
+                    contenedorLista,
+                    tvSinTareas,
+                    spOrden.selectedItem?.toString() ?: "Nombre",
+                    rol,
+                    correoActual,
+                    repository,
+                    appContext
+                )
             }
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
@@ -124,11 +151,7 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
         spCategoria.onItemSelectedListener = listenerSpinner
         spPrioridad.onItemSelectedListener = listenerSpinner
 
-        val repository = TareaRepository(context = requireContext())
-        val appContext = requireContext().applicationContext
-
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            // 1. Pintar de inmediato lo guardado localmente en Room
             val localesIniciales = repository.obtenerLocales()
             withContext(Dispatchers.Main) {
                 if (!isAdded) return@withContext
@@ -138,11 +161,12 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
                     tvSinTareas,
                     spOrden.selectedItem?.toString() ?: "Nombre",
                     rol,
-                    correoActual
+                    correoActual,
+                    repository,
+                    appContext
                 )
             }
 
-            // 2. Sincronizar con el servidor sin borrar tareas locales
             val remotas = repository.obtenerRemotas()
             if (remotas.isEmpty()) return@launch
 
@@ -169,7 +193,6 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
                     } else {
                         correoPropietario
                     }
-                    // Si el servidor asignó un id nuevo a una tarea creada hoy localmente, heredamos su fecha
                     val fechaLocal = fechasPrefs.getString(local.id, null)
                     if (!fechaLocal.isNullOrBlank() && fechasPrefs.getString(remota.id, null).isNullOrBlank()) {
                         fechasPrefs.edit().putString(remota.id, fechaLocal).apply()
@@ -215,7 +238,9 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
                     tvSinTareas,
                     spOrden.selectedItem?.toString() ?: "Nombre",
                     rol,
-                    correoActual
+                    correoActual,
+                    repository,
+                    appContext
                 )
             }
         }
@@ -226,7 +251,9 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
         tvSinTareas: TextView,
         orden: String,
         rol: String,
-        correoActual: String
+        correoActual: String,
+        repository: TareaRepository,
+        appContext: Context
     ) {
         contenedor.removeAllViews()
 
@@ -237,7 +264,7 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
         }
 
         val hoyTexto = LocalDate.now().toString()
-        val fechasPrefs = requireContext().getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+        val fechasPrefs = appContext.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
 
         var filtradas = tareasUsuario.filter { tarea ->
             val pasaChip = when (filtroChip) {
@@ -294,7 +321,7 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
                     if (tarea.estado != nuevoEstado) {
                         tarea.estado = nuevoEstado
                         viewLifecycleOwner.lifecycleScope.launch {
-                            TareaRepository(requireContext()).guardarOActualizar(tarea, esEdicion = true)
+                            repository.guardarOActualizar(tarea, esEdicion = true)
                         }
                     }
                 }
@@ -318,10 +345,18 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
 
             btnEliminar.setOnClickListener {
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val eliminadaEnServidor = TareaRepository(requireContext()).eliminar(tarea.id)
+                    val eliminadaEnServidor = repository.eliminar(tarea.id)
                     if (!isAdded) return@launch
                     todasLasTareas.removeAll { it.id == tarea.id }
-                    renderizarTareas(contenedor, tvSinTareas, orden, rol, correoActual)
+                    renderizarTareas(
+                        contenedor,
+                        tvSinTareas,
+                        orden,
+                        rol,
+                        correoActual,
+                        repository,
+                        appContext
+                    )
                     val mensaje = if (eliminadaEnServidor) {
                         "Tarea eliminada"
                     } else {
