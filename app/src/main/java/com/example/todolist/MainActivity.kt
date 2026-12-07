@@ -21,10 +21,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private lateinit var sensorManager: SensorManager
     private var accelerometer: Sensor? = null
+    private var lightSensor: Sensor? = null
     private var lastShakeTime = 0L
     private var shakeThresholds = 25f
     private var lastOrientationTime = 0L
     private var wasHorizontal = false
+    private var lastLightAlertTime = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AppStorage.inicializarSiVacio(this)
@@ -79,15 +81,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        accelerometer = sensorManager.getDefaultSensor(
-            Sensor.TYPE_ACCELEROMETER
-        )
+        accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
     }
 
     override fun onResume() {
         super.onResume()
         accelerometer?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+        }
+        lightSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
     }
 
@@ -97,34 +101,52 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(p0: SensorEvent?) {
-        p0?.let {
-            val x = it.values[0]
-            val y = it.values[1]
-            val z = it.values[2]
-
+        p0?.let { event ->
             val currentTime = System.currentTimeMillis()
 
-            val isHorizontal = abs(x) > 6.5f && abs(x) > abs(y)
-            val isVertical = abs(y) > 6.5f && abs(y) > abs(x)
+            when (event.sensor.type) {
+                Sensor.TYPE_ACCELEROMETER -> {
+                    val x = event.values[0]
+                    val y = event.values[1]
+                    val z = event.values[2]
 
-            if (isHorizontal && !wasHorizontal && currentTime - lastOrientationTime > 2000) {
-                lastOrientationTime = currentTime
-                wasHorizontal = true
-                Toast.makeText(this, "Modo horizontal detectado", Toast.LENGTH_SHORT).show()
-            } else if (isVertical && wasHorizontal && currentTime - lastOrientationTime > 2000) {
-                lastOrientationTime = currentTime
-                wasHorizontal = false
-                Toast.makeText(this, "Modo vertical detectado", Toast.LENGTH_SHORT).show()
-            }
+                    val isHorizontal = abs(x) > 6.5f && abs(x) > abs(y)
+                    val isVertical = abs(y) > 6.5f && abs(y) > abs(x)
 
-            // Detección de agitado existente
-            val acceleration = sqrt(x * x + y * y + z * z)
-            if (
-                acceleration > shakeThresholds &&
-                currentTime - lastShakeTime > 1000
-            ) {
-                lastShakeTime = currentTime
-                showShakeConfirmation()
+                    if (isHorizontal && !wasHorizontal && currentTime - lastOrientationTime > 2000) {
+                        lastOrientationTime = currentTime
+                        wasHorizontal = true
+                        Toast.makeText(this, "Modo horizontal detectado", Toast.LENGTH_SHORT).show()
+                    } else if (isVertical && wasHorizontal && currentTime - lastOrientationTime > 2000) {
+                        lastOrientationTime = currentTime
+                        wasHorizontal = false
+                        Toast.makeText(this, "Modo vertical detectado", Toast.LENGTH_SHORT).show()
+                    }
+
+                    // Detección de agitado existente
+                    val acceleration = sqrt(x * x + y * y + z * z)
+                    if (
+                        acceleration > shakeThresholds &&
+                        currentTime - lastShakeTime > 1000
+                    ) {
+                        lastShakeTime = currentTime
+                        showShakeConfirmation()
+                    }
+                }
+
+                Sensor.TYPE_LIGHT -> {
+                    val lux = event.values[0]
+                    val preferencias = getSharedPreferences("preferencias_app", Context.MODE_PRIVATE)
+                    val vistaActual = preferencias.getString("vista", "clara")
+                    if (lux < 15f && vistaActual != "oscura" && currentTime - lastLightAlertTime > 15000) {
+                        lastLightAlertTime = currentTime
+                        Toast.makeText(
+                            this,
+                            "Poca luz detectada (${lux.toInt()} lux): considera activar vista oscura",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             }
         }
     }
