@@ -8,3 +8,6 @@
  
 ## 3. Guia rapida de uso 
 - Pasos basicos para crear tareas, consultar las de Hoy y revisar cambios. 
+ 
+## 4. Revision de redaccion 
+- Unificacion de tono y ortografia en textos descriptivos y documentacion. 
