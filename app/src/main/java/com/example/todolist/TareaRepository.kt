@@ -9,12 +9,80 @@ class TareaRepository(private val context: Context) {
     private val tag = "TODOLIST_API"
     private val tareaDao = AppDatabase.getInstance(context).tareaDao()
 
+    private fun normalizarTexto(texto: String): String {
+        return texto.trim().lowercase().replace(Regex("\\s+"), " ")
+    }
+
+    private fun claveDuplicado(tarea: TareaModel): String {
+        val correo = normalizarTexto(tarea.propietarioCorreo)
+        val titulo = normalizarTexto(tarea.titulo)
+        val descripcion = normalizarTexto(tarea.descripcion)
+        return "$correo|$titulo|$descripcion"
+    }
+
+    fun esTareaDuplicada(
+        nuevaTarea: TareaModel,
+        tareasExistentes: List<TareaModel>,
+        ignorarMismoId: Boolean = true
+    ): Boolean {
+        val claveNueva = claveDuplicado(nuevaTarea)
+        return tareasExistentes.any { existente ->
+            if (ignorarMismoId && existente.id == nuevaTarea.id) {
+                return@any false
+            }
+            claveDuplicado(existente) == claveNueva
+        }
+    }
+
+    fun filtrarDuplicados(tareas: List<TareaModel>): Pair<List<TareaModel>, Int> {
+        val clavesVistas = mutableSetOf<String>()
+        val tareasLimpias = mutableListOf<TareaModel>()
+        var duplicadosDetectados = 0
+
+        for (tarea in tareas) {
+            val clave = claveDuplicado(tarea)
+            if (clave in clavesVistas) {
+                duplicadosDetectados++
+                Log.w(tag, "Tarea duplicada detectada y omitida: id=${tarea.id}, titulo='${tarea.titulo}'")
+            } else {
+                clavesVistas.add(clave)
+                tareasLimpias.add(tarea)
+            }
+        }
+
+        if (duplicadosDetectados > 0) {
+            context.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
+                .edit()
+                .putInt("ultimo_duplicados_omitidos", duplicadosDetectados)
+                .putString(
+                    "ultimo_aviso_duplicado",
+                    "Se detectaron y omitieron $duplicadosDetectados tarea(s) duplicada(s)"
+                )
+                .apply()
+        }
+
+        return Pair(tareasLimpias, duplicadosDetectados)
+    }
+
+    fun obtenerYLimpiarAvisoDuplicado(): String? {
+        val prefs = context.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
+        val aviso = prefs.getString("ultimo_aviso_duplicado", null)
+        if (!aviso.isNullOrBlank()) {
+            prefs.edit()
+                .remove("ultimo_aviso_duplicado")
+                .remove("ultimo_duplicados_omitidos")
+                .apply()
+        }
+        return aviso
+    }
+
     private suspend fun migrarDesdeAppStorageSiHaceFalta() {
         val tareasEnRoom = tareaDao.obtenerTodas()
         if (tareasEnRoom.isEmpty()) {
             val tareasEnPrefs = AppStorage.obtenerTareas(context)
             if (tareasEnPrefs.isNotEmpty()) {
-                tareaDao.insertarTodas(tareasEnPrefs.map { it.toEntity() })
+                val (limpias, _) = filtrarDuplicados(tareasEnPrefs)
+                tareaDao.insertarTodas(limpias.map { it.toEntity() })
             }
         }
     }
@@ -24,9 +92,20 @@ class TareaRepository(private val context: Context) {
         return tareaDao.obtenerTodas().map { it.toModel() }.toMutableList()
     }
 
+    private suspend fun sincronizarRoomYPrefsConLista(tareas: List<TareaModel>) {
+        val (tareasUnicas, _) = filtrarDuplicados(tareas)
+        tareaDao.eliminarTodas()
+        if (tareasUnicas.isNotEmpty()) {
+            tareaDao.insertarTodas(tareasUnicas.map { it.toEntity() })
+        }
+        AppStorage.guardarTareas(context, tareasUnicas)
+    }
+
     private suspend fun guardarEnRoomYPrefs(tarea: TareaModel) {
         tareaDao.insertar(tarea.toEntity())
-        AppStorage.guardarTareas(context, tareaDao.obtenerTodas().map { it.toModel() })
+        val actuales = tareaDao.obtenerTodas().map { it.toModel() }
+        val (unicas, _) = filtrarDuplicados(actuales)
+        AppStorage.guardarTareas(context, unicas)
     }
 
     private fun transferirFechaSiCambioId(idAnterior: String, idNuevo: String) {
@@ -89,7 +168,17 @@ class TareaRepository(private val context: Context) {
 
             val remotas = resp.body().orEmpty().map { dto ->
                 val coincidenciaLocal = localesPrevias.firstOrNull {
-                    it.id == dto.id || (it.titulo == dto.title && it.descripcion == dto.description)
+                    (!dto.id.isNullOrBlank() && it.id == dto.id) ||
+                            (normalizarTexto(it.titulo) == normalizarTexto(dto.title) &&
+                                    normalizarTexto(it.descripcion) == normalizarTexto(dto.description))
+                }
+
+                val estadoSincronizado = if (dto.completed) {
+                    "Completada"
+                } else if (coincidenciaLocal?.estado.equals("En progreso", ignoreCase = true)) {
+                    "En progreso"
+                } else {
+                    "Pendiente"
                 }
 
                 TareaModel(
@@ -99,27 +188,40 @@ class TareaRepository(private val context: Context) {
                     descripcion = dto.description,
                     prioridad = coincidenciaLocal?.prioridad ?: "Media",
                     categoria = coincidenciaLocal?.categoria ?: "General",
-                    estado = if (dto.completed) "Completada" else (coincidenciaLocal?.estado ?: "Pendiente"),
+                    estado = estadoSincronizado,
                     esHoy = coincidenciaLocal?.esHoy ?: false
                 )
             }
 
-            if (remotas.isNotEmpty()) {
-                tareaDao.insertarTodas(remotas.map { it.toEntity() })
-                AppStorage.guardarTareas(context, remotas)
-            }
+            val (remotasLimpias, _) = filtrarDuplicados(remotas)
+            sincronizarRoomYPrefsConLista(remotasLimpias)
 
-            remotas
+            remotasLimpias
         } catch (e: Exception) {
             Log.e(tag, "Excepción en obtenerRemotas: ${e.message}", e)
             emptyList()
         }
     }
 
-    suspend fun guardarOActualizar(tarea: TareaModel, esEdicion: Boolean): Boolean {
+    suspend fun guardarOActualizar(
+        tarea: TareaModel,
+        esEdicion: Boolean,
+        bloquearDuplicados: Boolean = false
+    ): Boolean {
         migrarDesdeAppStorageSiHaceFalta()
 
-        // Siempre guardamos primero en Room y AppStorage para no perder datos ante fallos de red/servidor
+        if (bloquearDuplicados && !esEdicion) {
+            val existentes = obtenerLocales()
+            if (esTareaDuplicada(tarea, existentes, ignorarMismoId = false)) {
+                Log.w(tag, "Intento de crear tarea duplicada bloqueado: '${tarea.titulo}'")
+                context.getSharedPreferences("estado_sincronizacion", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("ultimo_aviso_duplicado", "Ya existe una tarea duplicada con ese título y descripción")
+                    .apply()
+                return false
+            }
+        }
+
         guardarEnRoomYPrefs(tarea)
 
         return try {
@@ -145,7 +247,7 @@ class TareaRepository(private val context: Context) {
                         id = dto.id?.takeIf { it.isNotBlank() } ?: tarea.id,
                         titulo = dto.title,
                         descripcion = dto.description,
-                        estado = if (dto.completed) "Completada" else tarea.estado
+                        estado = if (dto.completed) "Completada" else "Pendiente"
                     )
                 } ?: tarea
 
