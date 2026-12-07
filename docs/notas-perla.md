@@ -5,3 +5,6 @@
  
 ## 2. Estados de tarea 
 - Verificacion de flujo visual para tareas pendientes, completadas y filtro Hoy. 
+ 
+## 3. Observaciones de navegacion 
+- Comprobacion de transiciones entre fragmentos y retroceso limpio. 
