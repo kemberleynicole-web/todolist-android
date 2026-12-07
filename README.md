@@ -16,3 +16,7 @@ Aplicacion movil de gestion de tareas desarrollada en Kotlin para Android, con p
 ## Ejecucion del proyecto 
 1. Abrir el proyecto en Android Studio. 
 2. Sincronizar dependencias de Gradle y ejecutar en emulador o dispositivo Android. 
+ 
+## Persistencia y sincronizacion 
+- Almacenamiento local con Room y preferencias de creacion para el filtro Hoy. 
+- Sincronizacion con servidor manteniendo respaldo local si ocurre un error de red. 
