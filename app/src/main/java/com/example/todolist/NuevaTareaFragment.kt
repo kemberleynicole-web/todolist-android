@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.UUID
 
 class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
@@ -45,24 +46,31 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
         )
 
         val repository = TareaRepository(requireContext())
-        val todasLasTareas = repository.obtenerLocales()
         val tareaEditId = arguments?.getString("tarea_id")
-        val tareaExistente = todasLasTareas.find { it.id == tareaEditId }
+        var tareaExistente: TareaModel? = null
 
-        if (tareaExistente != null) {
-            tvEncabezado.text = "Editar tarea"
-            btnGuardar.text = "Guardar cambios"
-            etTitulo.setText(tareaExistente.titulo)
-            etDescripcion.setText(tareaExistente.descripcion)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val todasLasTareas = repository.obtenerLocales()
+            if (!isAdded) return@launch
 
-            when (tareaExistente.prioridad) {
-                "Media" -> rgPrioridad.check(R.id.rbPrioridadMedia)
-                "Alta" -> rgPrioridad.check(R.id.rbPrioridadAlta)
-                else -> rgPrioridad.check(R.id.rbPrioridadBaja)
+            tareaExistente = todasLasTareas.find { it.id == tareaEditId }
+            val tareaActual = tareaExistente
+
+            if (tareaActual != null) {
+                tvEncabezado.text = "Editar tarea"
+                btnGuardar.text = "Guardar cambios"
+                etTitulo.setText(tareaActual.titulo)
+                etDescripcion.setText(tareaActual.descripcion)
+
+                when (tareaActual.prioridad) {
+                    "Media" -> rgPrioridad.check(R.id.rbPrioridadMedia)
+                    "Alta" -> rgPrioridad.check(R.id.rbPrioridadAlta)
+                    else -> rgPrioridad.check(R.id.rbPrioridadBaja)
+                }
+
+                spCategoria.setSelection(categorias.indexOf(tareaActual.categoria).coerceAtLeast(0))
+                spEstado.setSelection(estados.indexOf(tareaActual.estado).coerceAtLeast(0))
             }
-
-            spCategoria.setSelection(categorias.indexOf(tareaExistente.categoria).coerceAtLeast(0))
-            spEstado.setSelection(estados.indexOf(tareaExistente.estado).coerceAtLeast(0))
         }
 
         btnRegresar.setOnClickListener {
@@ -90,9 +98,11 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
             val estado = spEstado.selectedItem?.toString() ?: estados.first()
             val sesionPrefs = requireContext().getSharedPreferences("sesion", Context.MODE_PRIVATE)
             val correoActual = sesionPrefs.getString("usuario_correo", "admin@gmail.com") ?: "admin@gmail.com"
+            val hoyTexto = LocalDate.now().toString()
 
-            val tareaAGuardar = if (tareaExistente != null) {
-                tareaExistente.apply {
+            val tareaBase = tareaExistente
+            val tareaAGuardar = if (tareaBase != null) {
+                tareaBase.apply {
                     this.titulo = titulo
                     this.descripcion = descripcion
                     this.prioridad = prioridad
@@ -100,8 +110,12 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
                     this.estado = estado
                 }
             } else {
+                val nuevoId = UUID.randomUUID().toString()
+                val fechasPrefs = requireContext().getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+                fechasPrefs.edit().putString(nuevoId, hoyTexto).apply()
+
                 TareaModel(
-                    id = UUID.randomUUID().toString(),
+                    id = nuevoId,
                     propietarioCorreo = correoActual,
                     titulo = titulo,
                     descripcion = descripcion,
@@ -113,12 +127,13 @@ class NuevaTareaFragment : Fragment(R.layout.fragment_nueva_tarea) {
             }
 
             viewLifecycleOwner.lifecycleScope.launch {
-                val ok = repository.guardarOActualizar(tareaAGuardar, esEdicion = tareaExistente != null)
+                val ok = repository.guardarOActualizar(tareaAGuardar, esEdicion = tareaBase != null)
                 if (!isAdded) return@launch
+
                 val mensaje = when {
-                    ok && tareaExistente != null -> "Tarea actualizada correctamente"
+                    ok && tareaBase != null -> "Tarea actualizada correctamente"
                     ok -> "Tarea guardada correctamente"
-                    else -> "Error al sincronizar con el servidor (revisa Logcat)"
+                    else -> "Guardada localmente (revisa conexión/servidor en Logcat)"
                 }
                 Toast.makeText(requireContext(), mensaje, Toast.LENGTH_SHORT).show()
                 if (ok) parentFragmentManager.popBackStack()

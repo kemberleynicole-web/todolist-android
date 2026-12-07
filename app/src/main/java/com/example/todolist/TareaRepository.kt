@@ -7,19 +7,57 @@ import java.util.UUID
 class TareaRepository(private val context: Context) {
 
     private val tag = "TODOLIST_API"
+    private val tareaDao = AppDatabase.getInstance(context).tareaDao()
 
-    fun obtenerLocales(): MutableList<TareaModel> = AppStorage.obtenerTareas(context)
+    private suspend fun migrarDesdeAppStorageSiHaceFalta() {
+        val tareasEnRoom = tareaDao.obtenerTodas()
+        if (tareasEnRoom.isEmpty()) {
+            val tareasEnPrefs = AppStorage.obtenerTareas(context)
+            if (tareasEnPrefs.isNotEmpty()) {
+                tareaDao.insertarTodas(tareasEnPrefs.map { it.toEntity() })
+            }
+        }
+    }
 
-    private suspend fun resolverUserId(correoPropietario: String): String? {
+    suspend fun obtenerLocales(): MutableList<TareaModel> {
+        migrarDesdeAppStorageSiHaceFalta()
+        return tareaDao.obtenerTodas().map { it.toModel() }.toMutableList()
+    }
+
+    private suspend fun guardarEnRoomYPrefs(tarea: TareaModel) {
+        tareaDao.insertar(tarea.toEntity())
+        AppStorage.guardarTareas(context, tareaDao.obtenerTodas().map { it.toModel() })
+    }
+
+    private fun transferirFechaSiCambioId(idAnterior: String, idNuevo: String) {
+        if (idAnterior == idNuevo) return
+        val fechasPrefs = context.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+        val fecha = fechasPrefs.getString(idAnterior, null)
+        if (!fecha.isNullOrBlank()) {
+            fechasPrefs.edit()
+                .putString(idNuevo, fecha)
+                .remove(idAnterior)
+                .apply()
+        }
+    }
+
+    private suspend fun resolverUserId(correoPropietario: String, forzarRefresco: Boolean = false): String? {
         val sesionPrefs = context.getSharedPreferences("sesion", Context.MODE_PRIVATE)
-        val idGuardado = sesionPrefs.getString("usuario_id", null)
-        if (!idGuardado.isNullOrBlank()) {
-            return idGuardado
+        if (!forzarRefresco) {
+            val idGuardado = sesionPrefs.getString("usuario_id", null)
+            if (!idGuardado.isNullOrBlank()) {
+                return idGuardado
+            }
+        } else {
+            sesionPrefs.edit().remove("usuario_id").apply()
         }
 
         return try {
             val resp = RetrofitClient.api.obtenerUsuarios()
-            if (!resp.isSuccessful) return null
+            if (!resp.isSuccessful) {
+                Log.e(tag, "GET /users errorBody=${resp.errorBody()?.string()}")
+                return null
+            }
             val usuarios = resp.body().orEmpty()
             val encontrado = usuarios.firstOrNull {
                 it.email.equals(correoPropietario, ignoreCase = true)
@@ -45,7 +83,7 @@ class TareaRepository(private val context: Context) {
                 return emptyList()
             }
 
-            val localesPrevias = AppStorage.obtenerTareas(context)
+            val localesPrevias = obtenerLocales()
             val sesionPrefs = context.getSharedPreferences("sesion", Context.MODE_PRIVATE)
             val correoSesion = sesionPrefs.getString("usuario_correo", "admin@gmail.com") ?: "admin@gmail.com"
 
@@ -62,11 +100,12 @@ class TareaRepository(private val context: Context) {
                     prioridad = coincidenciaLocal?.prioridad ?: "Media",
                     categoria = coincidenciaLocal?.categoria ?: "General",
                     estado = if (dto.completed) "Completada" else (coincidenciaLocal?.estado ?: "Pendiente"),
-                    esHoy = coincidenciaLocal?.esHoy ?: true
+                    esHoy = coincidenciaLocal?.esHoy ?: false
                 )
             }
 
             if (remotas.isNotEmpty()) {
+                tareaDao.insertarTodas(remotas.map { it.toEntity() })
                 AppStorage.guardarTareas(context, remotas)
             }
 
@@ -78,14 +117,10 @@ class TareaRepository(private val context: Context) {
     }
 
     suspend fun guardarOActualizar(tarea: TareaModel, esEdicion: Boolean): Boolean {
-        val lista = AppStorage.obtenerTareas(context)
-        if (esEdicion) {
-            val idx = lista.indexOfFirst { it.id == tarea.id }
-            if (idx != -1) lista[idx] = tarea
-        } else {
-            lista.add(tarea)
-        }
-        AppStorage.guardarTareas(context, lista)
+        migrarDesdeAppStorageSiHaceFalta()
+
+        // Siempre guardamos primero en Room y AppStorage para no perder datos ante fallos de red/servidor
+        guardarEnRoomYPrefs(tarea)
 
         return try {
             val esCompletada = tarea.estado.equals("Completada", ignoreCase = true) ||
@@ -104,15 +139,26 @@ class TareaRepository(private val context: Context) {
                     Log.e(tag, "ErrorBody servidor: ${resp.errorBody()?.string()}")
                     return false
                 }
+
+                val tareaActualizada = resp.body()?.let { dto ->
+                    tarea.copy(
+                        id = dto.id?.takeIf { it.isNotBlank() } ?: tarea.id,
+                        titulo = dto.title,
+                        descripcion = dto.description,
+                        estado = if (dto.completed) "Completada" else tarea.estado
+                    )
+                } ?: tarea
+
+                guardarEnRoomYPrefs(tareaActualizada)
                 true
             } else {
-                val userIdValido = resolverUserId(tarea.propietarioCorreo)
+                var userIdValido = resolverUserId(tarea.propietarioCorreo, forzarRefresco = false)
                 if (userIdValido.isNullOrBlank()) {
                     Log.e(tag, "No se encontró un userId válido en el servidor para ${tarea.propietarioCorreo}")
                     return false
                 }
 
-                val dtoPost = TareaDto(
+                var dtoPost = TareaDto(
                     id = null,
                     title = tarea.titulo,
                     description = tarea.descripcion,
@@ -120,22 +166,33 @@ class TareaRepository(private val context: Context) {
                     userId = userIdValido
                 )
                 Log.d(tag, "Enviando tarea (POST): id=${tarea.id}, dto=$dtoPost")
-                val resp = RetrofitClient.api.crearTarea(dtoPost)
+                var resp = RetrofitClient.api.crearTarea(dtoPost)
                 Log.d(tag, "Respuesta servidor -> code=${resp.code()}, success=${resp.isSuccessful}")
+
+                var errorBody = if (!resp.isSuccessful) resp.errorBody()?.string() else null
+                if (!resp.isSuccessful && errorBody?.contains("Usuario no encontrado", ignoreCase = true) == true) {
+                    Log.w(tag, "usuario_id inválido en servidor, refrescando desde /users y reintentando POST...")
+                    userIdValido = resolverUserId(tarea.propietarioCorreo, forzarRefresco = true)
+                    if (!userIdValido.isNullOrBlank()) {
+                        dtoPost = dtoPost.copy(userId = userIdValido)
+                        resp = RetrofitClient.api.crearTarea(dtoPost)
+                        Log.d(tag, "Reintento POST -> code=${resp.code()}, success=${resp.isSuccessful}")
+                        errorBody = if (!resp.isSuccessful) resp.errorBody()?.string() else null
+                    }
+                }
+
                 if (!resp.isSuccessful) {
-                    Log.e(tag, "ErrorBody servidor: ${resp.errorBody()?.string()}")
+                    Log.e(tag, "ErrorBody servidor: $errorBody")
                     return false
                 }
 
-                val idServidor = resp.body()?.id
-                if (!idServidor.isNullOrBlank() && idServidor != tarea.id) {
-                    val listaActualizada = AppStorage.obtenerTareas(context)
-                    val idx = listaActualizada.indexOfFirst { it.id == tarea.id }
-                    if (idx != -1) {
-                        listaActualizada[idx] = listaActualizada[idx].copy(id = idServidor)
-                        AppStorage.guardarTareas(context, listaActualizada)
-                    }
+                val idServidor = resp.body()?.id?.takeIf { it.isNotBlank() } ?: tarea.id
+                if (idServidor != tarea.id) {
+                    tareaDao.eliminarPorId(tarea.id)
+                    transferirFechaSiCambioId(tarea.id, idServidor)
                 }
+                val tareaGuardada = tarea.copy(id = idServidor)
+                guardarEnRoomYPrefs(tareaGuardada)
                 true
             }
         } catch (e: Exception) {
@@ -145,17 +202,21 @@ class TareaRepository(private val context: Context) {
     }
 
     suspend fun eliminar(tareaId: String): Boolean {
-        val lista = AppStorage.obtenerTareas(context)
-        lista.removeAll { it.id == tareaId }
-        AppStorage.guardarTareas(context, lista)
+        migrarDesdeAppStorageSiHaceFalta()
+
+        tareaDao.eliminarPorId(tareaId)
+        AppStorage.guardarTareas(context, tareaDao.obtenerTodas().map { it.toModel() })
+        context.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+            .edit().remove(tareaId).apply()
 
         return try {
             val resp = RetrofitClient.api.eliminarTarea(tareaId)
             Log.d(tag, "DELETE /tasks/$tareaId -> code=${resp.code()}, success=${resp.isSuccessful}")
             if (!resp.isSuccessful) {
                 Log.e(tag, "ErrorBody DELETE: ${resp.errorBody()?.string()}")
+                return false
             }
-            resp.isSuccessful
+            true
         } catch (e: Exception) {
             Log.e(tag, "Excepción en eliminar: ${e.message}", e)
             false

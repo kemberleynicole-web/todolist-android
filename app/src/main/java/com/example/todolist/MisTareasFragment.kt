@@ -23,6 +23,7 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
 
@@ -123,20 +124,32 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
         spCategoria.onItemSelectedListener = listenerSpinner
         spPrioridad.onItemSelectedListener = listenerSpinner
 
-        val repository = TareaRepository(requireContext())
+        val repository = TareaRepository(context = requireContext())
+        val appContext = requireContext().applicationContext
 
-        // 1. Pintar de inmediato lo guardado localmente
-        todasLasTareas = repository.obtenerLocales()
-        renderizarTareas(contenedorLista, tvSinTareas, spOrden.selectedItem?.toString() ?: "Nombre", rol, correoActual)
-
-        // 2. Sincronizar con el servidor sin borrar tareas locales
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            // 1. Pintar de inmediato lo guardado localmente en Room
+            val localesIniciales = repository.obtenerLocales()
+            withContext(Dispatchers.Main) {
+                if (!isAdded) return@withContext
+                todasLasTareas = localesIniciales
+                renderizarTareas(
+                    contenedorLista,
+                    tvSinTareas,
+                    spOrden.selectedItem?.toString() ?: "Nombre",
+                    rol,
+                    correoActual
+                )
+            }
+
+            // 2. Sincronizar con el servidor sin borrar tareas locales
             val remotas = repository.obtenerRemotas()
             if (remotas.isEmpty()) return@launch
 
             val correoPropietario = if (rol == "Administrador") "admin@gmail.com" else correoActual
             val localesActuales = repository.obtenerLocales()
             val localesUsadas = mutableSetOf<Int>()
+            val fechasPrefs = appContext.getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
 
             val desdeServidor = remotas.map { remota ->
                 var idxLocal = localesActuales.indexOfFirst { it.id == remota.id }
@@ -156,6 +169,14 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
                     } else {
                         correoPropietario
                     }
+                    // Si el servidor asignó un id nuevo a una tarea creada hoy localmente, heredamos su fecha
+                    val fechaLocal = fechasPrefs.getString(local.id, null)
+                    if (!fechaLocal.isNullOrBlank() && fechasPrefs.getString(remota.id, null).isNullOrBlank()) {
+                        fechasPrefs.edit().putString(remota.id, fechaLocal).apply()
+                    }
+                    val esTareaDeHoy = fechaLocal == LocalDate.now().toString() ||
+                            fechasPrefs.getString(remota.id, null) == LocalDate.now().toString()
+
                     TareaModel(
                         id = remota.id,
                         propietarioCorreo = correoValido,
@@ -164,9 +185,10 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
                         prioridad = local.prioridad,
                         categoria = local.categoria,
                         estado = remota.estado,
-                        esHoy = local.esHoy
+                        esHoy = esTareaDeHoy
                     )
                 } else {
+                    val esTareaDeHoy = fechasPrefs.getString(remota.id, null) == LocalDate.now().toString()
                     TareaModel(
                         id = remota.id,
                         propietarioCorreo = correoPropietario,
@@ -175,19 +197,19 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
                         prioridad = remota.prioridad,
                         categoria = remota.categoria,
                         estado = remota.estado,
-                        esHoy = remota.esHoy
+                        esHoy = esTareaDeHoy
                     )
                 }
             }
 
-            // Conserva las tareas locales que no están en el servidor
             val soloLocales = localesActuales.filterIndexed { index, _ -> index !in localesUsadas }
             val combinadas = (desdeServidor + soloLocales).toMutableList()
+            AppDatabase.getInstance(appContext).tareaDao().insertarTodas(combinadas.map { it.toEntity() })
+            AppStorage.guardarTareas(appContext, combinadas)
 
             withContext(Dispatchers.Main) {
                 if (!isAdded) return@withContext
                 todasLasTareas = combinadas
-                AppStorage.guardarTareas(requireContext(), todasLasTareas)
                 renderizarTareas(
                     contenedorLista,
                     tvSinTareas,
@@ -214,9 +236,12 @@ class MisTareasFragment : Fragment(R.layout.fragment_mis_tareas) {
             todasLasTareas.filter { it.propietarioCorreo.equals(correoActual, ignoreCase = true) }
         }
 
+        val hoyTexto = LocalDate.now().toString()
+        val fechasPrefs = requireContext().getSharedPreferences("fechas_creacion_tareas", Context.MODE_PRIVATE)
+
         var filtradas = tareasUsuario.filter { tarea ->
             val pasaChip = when (filtroChip) {
-                "Hoy" -> tarea.esHoy
+                "Hoy" -> fechasPrefs.getString(tarea.id, null) == hoyTexto
                 "Pendientes" -> tarea.estado.equals("Pendiente", ignoreCase = true)
                 "En progreso" -> tarea.estado.equals("En progreso", ignoreCase = true)
                 "Completadas" -> tarea.estado.equals("Completada", ignoreCase = true)
